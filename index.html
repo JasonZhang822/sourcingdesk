@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SourcingDesk — Inquiry-to-Quote Workbench</title>
+<style>body{font-family:system-ui;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:1080px;margin:auto;padding:24px}h1{margin:0}.sub{color:#94a3b8}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.grid{grid-template-columns:1fr}}.card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px}label{display:block;font-size:13px;color:#94a3b8;margin-top:10px}input,select,textarea{width:100%;box-sizing:border-box;padding:9px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff}button{background:#f59e0b;border:0;padding:10px 16px;border-radius:8px;font-weight:700;cursor:pointer;margin-top:12px}.score{font-size:42px;font-weight:800;color:#f59e0b}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px;border-bottom:1px solid #334155;text-align:left}.pill{background:#334155;border-radius:99px;padding:2px 8px;font-size:12px}</style></head>
+<body><main><h1>SourcingDesk</h1><p class="sub">Turn a messy buyer inquiry into a scored lead, a landed-cost quote, and a supplier shortlist — in one screen. Built for independent China-sourcing agents who lose deals in chat threads.</p>
+<div class="grid">
+<section class="card"><h2>1 · Buyer inquiry</h2>
+<label>Paste a raw inquiry (WhatsApp / email) — auto-fills the form</label>
+<textarea id="paste" rows="3" placeholder="Hi, we need 5000 pcs foldable storage box with our logo, ship to Houston. Target $2.50/unit, samples first please."></textarea>
+<button onclick="parsePaste()">Parse inquiry</button> <span id="parsed" class="pill"></span>
+<label>Product</label><input id="product" value="Foldable storage box 45L">
+<label>Quantity (units)</label><input id="qty" type="number" value="3000">
+<label>Target price USD/unit</label><input id="target" type="number" step="0.01" value="3.20">
+<label>Destination</label><input id="dest" value="Los Angeles, US">
+<label>Buyer type</label><select id="buyer"><option value="30">E-commerce brand</option><option value="22">Wholesaler</option><option value="14">Retailer</option><option value="6">Individual / unclear</option></select>
+<label>Urgency</label><select id="urgency"><option value="20">Order this month</option><option value="12">This quarter</option><option value="5">Just researching</option></select>
+<label>Notes from chat</label><textarea id="notes" rows="3">Needs custom logo, FOB Shenzhen, asked for samples twice.</textarea>
+<label>Import duty estimate % (on unit price)</label><input id="duty" type="number" step="0.5" value="7.5">
+<button onclick="run()">Score &amp; quote</button> <button onclick="saveLead()">Save to pipeline</button></section>
+<section class="card"><h2>2 · Lead score</h2><div class="score" id="score">—</div><p id="verdict">Fill the inquiry and run.</p>
+<h2>3 · Landed-cost quote</h2><div id="quote"></div>
+<h2>4 · Supplier shortlist (demo data)</h2><div id="suppliers"></div>
+<button onclick="exportBrief()">Export buyer brief (.md)</button></section>
+</div>
+<section class="card" style="margin-top:16px"><h2>5 · Lead pipeline (saved in this browser)</h2><div id="pipeline"></div>
+<button onclick="exportCsv()">Export pipeline (.csv)</button></section>
+<section class="card" style="margin-top:16px"><h2>6 · Morning inbox — batch triage</h2>
+<p class="sub">Paste several raw inquiries separated by a line of <b>---</b>. Each is parsed, scored and ranked; duplicates (same product + destination + quantity) collapse into one. Reply to the top of the queue first.</p>
+<textarea id="batch" rows="6" placeholder="We need 5000 pcs foldable storage box with logo, ship to Houston, target $2.50, samples please, urgent this month.&#10;---&#10;Looking for 300 yoga mats to London, just researching prices."></textarea>
+<button onclick="runBatch()">Triage batch</button><div id="batchOut"></div></section>
+<p class="sub">Demo data is synthetic. No buyer data leaves the browser; state persists in localStorage.</p></main>
+<script>
+const SUPPLIERS=[{name:"Shenzhen HomeGoods Co.",price:2.41,moq:1000,lead:18,rating:4.7},{name:"Yiwu DailyMart Factory",price:2.18,moq:3000,lead:24,rating:4.3},{name:"Dongguan PlastWorks",price:2.63,moq:500,lead:14,rating:4.8}];
+const $=id=>document.getElementById(id);
+function scoreInquiry(q){let s=+q.buyer+ +q.urgency; if(q.qty>=5000)s+=25;else if(q.qty>=1000)s+=18;else if(q.qty>=300)s+=10;else s+=3;
+ if(q.target>0)s+=15; if(/logo|sample|fob|custom/i.test(q.notes))s+=10; return Math.min(100,s);}
+function quote(q){const best=[...SUPPLIERS].filter(s=>q.qty>=s.moq).sort((a,b)=>a.price-b.price)[0]||SUPPLIERS[2];
+ const freightPerUnit=q.qty>=3000?0.42:0.68, commission=0.05, dutyPerUnit=best.price*(q.duty||0)/100;
+ const landed=(best.price+dutyPerUnit+freightPerUnit)*(1+commission);
+ return{supplier:best,freightPerUnit,dutyPerUnit,commission,landed,total:landed*q.qty,marginVsTarget:q.target?((q.target-landed)/q.target*100):0};}
+// Parse a pasted raw inquiry into form fields; returns which fields were found.
+function parseInquiry(text){const t=" "+text.toLowerCase()+" ",found={};
+ const qty=t.match(/(\d[\d,]*)\s*(pcs|pieces|units|sets)\b/)||t.match(/\b(?:need|order|buy)\s+(\d[\d,]*)\b/);
+ if(qty)found.qty=+qty[1].replace(/,/g,"");
+ const price=t.match(/\$\s?(\d+(?:\.\d+)?)/)||t.match(/target(?: price)?\s*(?:is\s*)?(\d+(?:\.\d+)?)/);
+ if(price)found.target=+price[1];
+ const city=t.match(/\b(los angeles|new york|houston|miami|chicago|seattle|london|hamburg|sydney|toronto|dubai|rotterdam)\b/);
+ if(city)found.dest=city[1].replace(/\b\w/g,c=>c.toUpperCase());
+ const prod=t.match(/\b(?:need|looking for|source|sourcing|buy|order)\s+(?:\d[\d,]*\s*(?:pcs|pieces|units|sets)?\s*)?(?:of\s+)?([a-z][a-z ]{2,40}?)(?:\s+with|\s+for|\s+to|\s+in|\s+from|,|\.|$)/);
+ if(prod)found.product=prod[1].trim().replace(/^\w/,c=>c.toUpperCase());
+ const notes=[];if(/logo|custom|private label|oem/.test(t))notes.push("custom logo");
+ if(/sample/.test(t))notes.push("samples requested");if(/fob/.test(t))notes.push("FOB");
+ if(notes.length)found.notes=notes.join(", ");
+ if(/this month|asap|urgent/.test(t))found.urgency="20";else if(/this quarter|next month/.test(t))found.urgency="12";
+ return found;}
+function parsePaste(){const f=parseInquiry($("paste").value);
+ for(const k of["product","qty","target","dest","notes","urgency"])if(f[k]!==undefined)$(k).value=f[k];
+ $("parsed").textContent="parsed: "+(Object.keys(f).join(", ")||"nothing found — fill manually");
+ run();}
+function run(){const q={product:$("product").value,qty:+$("qty").value,target:+$("target").value,dest:$("dest").value,buyer:$("buyer").value,urgency:$("urgency").value,notes:$("notes").value,duty:+$("duty").value};
+ const s=scoreInquiry(q),r=quote(q);$("score").textContent=s+"/100";
+ $("verdict").textContent=s>=75?"Hot lead — reply within 1 hour with samples + quote.":s>=50?"Warm — qualify budget and timeline today.":"Cold — send catalogue, do not spend sourcing time yet.";
+ $("quote").innerHTML=`<table><tr><td>Best supplier</td><td>${r.supplier.name}</td></tr><tr><td>Unit price</td><td>$${r.supplier.price.toFixed(2)}</td></tr><tr><td>Duty/unit (est. ${q.duty}%)</td><td>$${r.dutyPerUnit.toFixed(2)}</td></tr><tr><td>Freight/unit (est.)</td><td>$${r.freightPerUnit.toFixed(2)}</td></tr><tr><td>Agent commission</td><td>5%</td></tr><tr><td><b>Landed/unit</b></td><td><b>$${r.landed.toFixed(2)}</b></td></tr><tr><td>Order total</td><td>$${r.total.toLocaleString(undefined,{maximumFractionDigits:0})}</td></tr><tr><td>Vs buyer target</td><td>${r.marginVsTarget>=0?r.marginVsTarget.toFixed(1)+"% under target":Math.abs(r.marginVsTarget).toFixed(1)+"% over target — negotiate"}</td></tr></table>`;
+ $("suppliers").innerHTML="<table><tr><th>Supplier</th><th>$/unit</th><th>MOQ</th><th>Lead</th><th>★</th></tr>"+SUPPLIERS.map(x=>`<tr><td>${x.name}</td><td>${x.price}</td><td>${x.moq}</td><td>${x.lead}d</td><td>${x.rating}</td></tr>`).join("")+"</table>";
+ localStorage.setItem("sourcingdesk",JSON.stringify(q));window._last={q,s,r};}
+function exportBrief(){if(!window._last)run();const{q,s,r}=window._last;
+ const md=`# Buyer brief\n- Product: ${q.product}\n- Qty: ${q.qty} → ${q.dest}\n- Lead score: ${s}/100\n- Landed: $${r.landed.toFixed(2)}/unit via ${r.supplier.name}\n- Notes: ${q.notes}\n`;
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));a.download="buyer-brief.md";a.click();}
+function leads(){try{return JSON.parse(localStorage.getItem("sourcingdesk-leads")||"[]")}catch(e){return[]}}
+function renderPipeline(){const L=leads();
+ $("pipeline").innerHTML=L.length?"<table><tr><th>Product</th><th>Qty</th><th>Dest</th><th>Score</th><th>Landed/unit</th><th>Saved</th></tr>"+
+ L.map(x=>`<tr><td>${x.product}</td><td>${x.qty}</td><td>${x.dest}</td><td>${x.score}/100</td><td>$${x.landed.toFixed(2)}</td><td>${x.at}</td></tr>`).join("")+"</table>"
+ :"<p class='sub'>No saved leads yet — score an inquiry and save it.</p>";}
+function saveLead(){if(!window._last)run();const{q,s,r}=window._last;const L=leads();
+ L.unshift({product:q.product,qty:q.qty,dest:q.dest,score:s,landed:r.landed,at:new Date().toISOString().slice(0,10)});
+ localStorage.setItem("sourcingdesk-leads",JSON.stringify(L.slice(0,50)));renderPipeline();}
+function exportCsv(){const rows=[["product","qty","dest","score","landed_per_unit","saved"],
+ ...leads().map(x=>[x.product,x.qty,x.dest,x.score,x.landed.toFixed(2),x.at])];
+ const csv=rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="pipeline.csv";a.click();}
+// Batch triage: parse many raw inquiries, score, dedupe, rank for reply order.
+function parseBatch(text){
+ const chunks=text.split(/^\s*---+\s*$/m).map(s=>s.trim()).filter(Boolean);
+ const seen=new Map();
+ for(const chunk of chunks){
+  const f=parseInquiry(chunk);
+  const q={product:f.product||"Unspecified product",qty:f.qty||0,target:f.target||0,
+   dest:f.dest||"",buyer:"22",urgency:f.urgency||"5",notes:f.notes||"",duty:7.5};
+  const key=(q.product+"|"+q.dest+"|"+q.qty).toLowerCase();
+  const entry={...q,score:scoreInquiry(q),raw:chunk.slice(0,120)};
+  if(!seen.has(key)||seen.get(key).score<entry.score)seen.set(key,entry);
+ }
+ return [...seen.values()].sort((a,b)=>b.score-a.score);
+}
+function runBatch(){
+ const rows=parseBatch($("batch").value);
+ $("batchOut").innerHTML=rows.length?"<table><tr><th>#</th><th>Product</th><th>Qty</th><th>Dest</th><th>Target</th><th>Score</th><th>Action</th></tr>"+
+  rows.map((x,i)=>`<tr><td>${i+1}</td><td>${x.product}</td><td>${x.qty||"?"}</td><td>${x.dest||"?"}</td><td>${x.target?"$"+x.target:"?"}</td><td><b>${x.score}/100</b></td><td>${x.score>=75?"Reply within 1h":x.score>=50?"Qualify today":"Catalogue only"}</td></tr>`).join("")+"</table>"
+  :"<p class='sub'>Nothing parsed — paste inquiries separated by --- lines.</p>";
+}
+run();renderPipeline();
+</script></body></html>
